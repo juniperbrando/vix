@@ -4,7 +4,7 @@ Guidance for Claude Code working in this folder.
 
 ## Project overview
 
-**VIX** is a Slack alerter for the CBOE Volatility Index. It checks VIX once per US trading day at 15:00 New York time (1 h before US close, ~21:00 Danish time, ~15 min delayed quote) so the user can still act the same session, but only posts to the user's Slack when (a) VIX moves into a *different tier* of the tier table in `strategy.md`, or (b) CNN's Fear & Greed Index *enters* Extreme Fear (≤ 25) as an early warning that the VIX buy trigger may be near. The post shows the tier change, the action to take, and the full tier table with the current row marked. It also shows CNN's Fear & Greed Index as context (0 = extreme fear, 100 = extreme greed, i.e. the opposite scale of VIX). F&G is never part of the tier logic. A second line says whether F&G confirms the VIX signal (Fear/Panic + F&G ≤ 25, or Complacency + F&G ≥ 75), does not confirm it, or is at an extreme while VIX is not. It encodes the user's 3-number trading rule:
+**VIX** is a Slack alerter for the CBOE Volatility Index. It checks VIX at 15:00 New York time each US trading day (1 h before US close, ~21:00 Danish time, ~15 min delayed quote) so the user can still act the same session, and again at 16:35 NY to read the close, but only posts to the user's Slack when (a) VIX moves into a *different tier* of the tier table in `strategy.md`, or (b) CNN's Fear & Greed Index *enters* Extreme Fear (≤ 25) as an early warning that the VIX buy trigger may be near. The post shows the tier change, the action to take, and the full tier table with the current row marked. It also shows CNN's Fear & Greed Index as context (0 = extreme fear, 100 = extreme greed, i.e. the opposite scale of VIX). F&G is never part of the tier logic. A second line says whether F&G confirms the VIX signal (Fear/Panic + F&G ≤ 25, or Complacency + F&G ≥ 75), does not confirm it, or is at an extreme while VIX is not. It encodes the user's 3-number trading rule:
 
 - **VIX ≥ 30** → buy SPY/QQQ
 - **VIX ≥ 45** → buy more
@@ -12,12 +12,12 @@ Guidance for Claude Code working in this folder.
 
 ## Architecture
 
-A single GitHub Actions workflow does everything: fetch, classify, compare with last state, post on change, persist state. A cron-job.org job calls `scheduler/trigger.php` on bick.dk (FTP-only webhotel, same setup as coc-bot), which fires it via `workflow_dispatch` at 15:00 NY. GH's own `schedule:` (21:30 UTC) stays as a post-close backstop — it starts 5–8 h late, so it can't be the main trigger, but it catches final-hour tier changes and a dead bick.dk cron (it only posts if the close tier differs from the stored one).
+A single GitHub Actions workflow does everything: fetch, classify, compare with last state, post on change, persist state. A cron-job.org job calls `scheduler/trigger.php` on bick.dk (FTP-only webhotel, same setup as coc-bot), which fires it via `workflow_dispatch` at 15:00 NY and again at 16:35 NY (after VIX's 16:15 close + quote delay; catches final-hour tier changes, only posts if the close tier differs from the 15:00 one). GH's own `schedule:` (21:30 UTC) stays as a last-resort backstop for a dead bick.dk cron — it starts 13–24 h late (seen Dec 2026), so it can't be relied on for timeliness.
 
 ```
-cron-job.org (0 15 * * 1-5, America/New_York) → GET bick.dk/…/scheduler/trigger.php?key=… → fires only at 15:xx New York time, Mon–Fri
+cron-job.org (0 15 + 35 16 * * 1-5, America/New_York) → GET bick.dk/…/scheduler/trigger.php?key=… → fires only at 15:xx/16:xx New York time, Mon–Fri
   └── POST api.github.com/.../workflows/vix-eod.yml/dispatches
-GH cron 30 21 * * 1-5 (UTC, backstop on the close, starts hours late)
+GH cron 30 21 * * 1-5 (UTC, last-resort backstop, starts 13–24 h late)
   └── runs the same workflow:
 .github/workflows/vix-eod.yml
         ├── actions/checkout  → repo incl. state/last_tier + state/last_fg_zone
@@ -34,14 +34,14 @@ Why GH Actions instead of a Claude Code routine: the routine sandbox blocks outb
 
 ## Files
 
-- `scheduler/trigger.php` — uploaded to bick.dk by FTP; called by cron-job.org with `?key=<trigger_key>` (wrong/missing key → 404). Dispatches the workflow only at 15:xx NY on weekdays; add `&now=1` to fire immediately for testing. Returns 500 on dispatch failure so cron-job.org flags it. Secrets live in `scheduler/config.php` (gitignored; template in `config.example.php`): `github_token` = fine-grained PAT, repo `juniperbrando/vix` only, Actions read/write; `trigger_key` = random string.
+- `scheduler/trigger.php` — uploaded to bick.dk by FTP; called by cron-job.org with `?key=<trigger_key>` (wrong/missing key → 404). Dispatches the workflow only at 15:xx/16:xx NY on weekdays; add `&now=1` to fire immediately for testing. Returns 500 on dispatch failure so cron-job.org flags it. Secrets live in `scheduler/config.php` (gitignored; template in `config.example.php`): `github_token` = fine-grained PAT, repo `juniperbrando/vix` only, Actions read/write; `trigger_key` = random string.
 - `.github/workflows/vix-eod.yml` — the entire bot. Bash + curl + jq + bc, ~120 lines.
 - `state/last_tier`, `state/last_fg_zone` — VIX tier and F&G zone (`extreme_fear` | `normal`) seen on the last run, committed back by the workflow (`vix-bot`). Delete `last_tier` to force a "first run" post; edit either to simulate a change on the next run. Pull before you push, since the bot commits to `main`.
 - `strategy.md` — the 3-number rule, tier table, historical anchors, failure modes. Read this when adjusting thresholds or interpreting alerts.
 
 ## Schedule
 
-One run per weekday at 15:00 America/New_York (= 21:00 Danish time, 20:00 during the few weeks each spring/autumn when US and EU DST differ). The cron-job.org job uses timezone America/New_York, so DST is handled there; `trigger.php` double-checks the NY hour. CBOE quotes are ~15 min delayed, so the post reflects ~14:45 NY; the post shows the quote's "as of" time. CBOE's endpoint does not show extended-hours VIX — checks before 9:30 NY would only see yesterday's close. A tier change in the final hour is caught by the GH-cron backstop on the close (arrives late at night / early morning Danish time). US holidays: the quote is stale → no tier change → no post.
+Two runs per weekday, America/New_York: 15:00 (= 21:00 Danish time, 20:00 during the few weeks each spring/autumn when US and EU DST differ) and 16:35 (= 22:35 Danish time) for the close. The cron-job.org jobs use timezone America/New_York, so DST is handled there; `trigger.php` double-checks the NY hour. CBOE quotes are ~15 min delayed, so the post reflects ~14:45 NY; the post shows the quote's "as of" time. CBOE's endpoint does not show extended-hours VIX — checks before 9:30 NY would only see yesterday's close. A tier change in the final hour is caught by the 16:35 NY run (~22:35 Danish time). US holidays: the quote is stale → no tier change → no post.
 
 ## Secrets
 

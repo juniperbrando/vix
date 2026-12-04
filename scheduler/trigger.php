@@ -1,12 +1,15 @@
 <?php
-// Fires the VIX GitHub Actions workflow once per US trading day at 15:00
-// New York time (1 h before US close, ~21:00 Danish time).
+// Fires the VIX GitHub Actions workflow twice per US trading day, New York time:
+//   15:00 — 1 h before US close (~21:00 Danish time), so you can still act
+//   16:35 — after VIX's 16:15 close + ~15 min quote delay (~22:35 Danish time),
+//           catches final-hour tier changes (GH's own cron starts 13-24 h late)
 //
-// Hosted on bick.dk (FTP-only webhotel) and called by cron-job.org:
+// Hosted on bick.dk (FTP-only webhotel) and called by cron-job.org, two jobs:
 //   URL:      https://bick.dk/<folder>/scheduler/trigger.php?key=<trigger_key>
-//   Timezone: America/New_York, schedule 0 15 * * 1-5 (cron-job.org handles DST)
-// The script also refuses to fire outside 15:xx New York time on weekdays, so a
-// mis-set schedule can't spam runs.
+//   Timezone: America/New_York, schedules 0 15 * * 1-5 and 35 16 * * 1-5
+//   (cron-job.org handles DST)
+// The script also refuses to fire outside 15:xx/16:xx New York time on weekdays,
+// so a mis-set schedule can't spam runs.
 //
 // Test (skips the time check):  ...trigger.php?key=<trigger_key>&now=1
 //                          or:  php trigger.php --now
@@ -28,8 +31,8 @@ if (!$cli) header('Content-Type: text/plain; charset=utf-8');
 $ny    = new DateTime('now', new DateTimeZone('America/New_York'));
 $force = $cli ? in_array('--now', $argv ?? [], true) : (($_GET['now'] ?? '') === '1');
 
-if (!$force && ((int) $ny->format('N') > 5 || (int) $ny->format('G') !== 15)) {
-    echo $ny->format('Y-m-d H:i T') . " — not 15:xx on a NY weekday, nothing to do\n";
+if (!$force && ((int) $ny->format('N') > 5 || !in_array((int) $ny->format('G'), [15, 16], true))) {
+    echo $ny->format('Y-m-d H:i T') . " — not 15:xx/16:xx on a NY weekday, nothing to do\n";
     exit(0);
 }
 
