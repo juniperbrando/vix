@@ -41,7 +41,7 @@ Why GH Actions instead of a Claude Code routine: the routine sandbox blocks outb
 
 ## Schedule
 
-Two runs per weekday, America/New_York: 15:00 (= 21:00 Danish time, 20:00 during the few weeks each spring/autumn when US and EU DST differ) and 16:35 (= 22:35 Danish time) for the close. The cron-job.org jobs use timezone America/New_York, so DST is handled there; `trigger.php` double-checks the NY hour. CBOE quotes are ~15 min delayed, so the post reflects ~14:45 NY; the VIX line has no time stamp (Slack's post time is enough), except "VIX eod dd/mm" once the quote is from 16:00 NY or later (the close). CBOE's endpoint does not show extended-hours VIX — checks before 9:30 NY would only see yesterday's close. A tier change in the final hour is caught by the 16:35 NY run (~22:35 Danish time). US holidays: the quote is stale → no tier change → no post.
+Two runs per weekday, America/New_York: 15:00 (= 21:00 Danish time, 20:00 during the few weeks each spring/autumn when US and EU DST differ) and 16:35 (= 22:35 Danish time) for the close. The cron-job.org jobs use timezone America/New_York, so DST is handled there; `trigger.php` double-checks the NY hour. CBOE quotes are ~15 min delayed, so the post reflects ~14:45 NY; the VIX line has no time stamp (Slack's post time is enough), except "VIX eod" once the quote is from 16:00 NY or later (the close). CBOE's endpoint does not show extended-hours VIX — checks before 9:30 NY would only see yesterday's close. A tier change in the final hour is caught by the 16:35 NY run (~22:35 Danish time). US holidays: the quote is stale → no tier change → no post.
 
 ## Secrets
 
